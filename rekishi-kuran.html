@@ -230,6 +230,17 @@
   #tabAll[aria-selected="true"]{background:#4a8fd4; color:#fff;}
   .note-tabs button small{display:block; font-size:12px; font-weight:700;}
   /* 時代別の棒グラフ */
+  .era-pick{margin:12px 0 4px; padding:10px 12px; border-radius:14px; background:#fff; border:1.5px solid var(--border-soft);}
+  .era-pick-t{margin:0 0 6px; font-weight:900; font-size:13.5px; color:var(--ink-soft);}
+  .era-pick-t small{font-weight:700; font-size:11.5px; margin-left:6px;}
+  .era-chips{display:flex; flex-wrap:wrap; gap:6px;}
+  .era-chips button{font:inherit; font-size:13px; font-weight:700; padding:6px 11px; border-radius:99px; cursor:pointer; border:1.5px solid #9cc7ef; background:#f3f9ff; color:#2f6d9e; line-height:1.3;}
+  .era-chips button small{font-size:11px; margin-left:3px; opacity:.85;}
+  .era-chips button.all{border-color:#4a8fd4;}
+  .era-chips button[aria-pressed="true"]{background:#4a8fd4; border-color:#4a8fd4; color:#fff;}
+  .era-chips button.weak:not([aria-pressed="true"]){border-color:#e5a0aa; background:#fff3f4; color:#b02a3c;}
+  .bars li.pick-on .bn{color:#24639f; text-decoration:underline;}
+  .bars li .bn, .bars li .bt, .bars li .bv{cursor:pointer;}
   .bar-box{padding:14px 16px; border-radius:14px; background:#fff; border:2px solid var(--primary); margin-top:12px;}
   .bar-msg{margin:0; font-family:'Zen Maru Gothic',sans-serif; font-weight:900; font-size:clamp(18px,5.2vw,24px); color:var(--ng); line-height:1.35;}
   .bar-sub{margin:4px 0 10px; font-size:12px; color:var(--ink-soft);}
@@ -576,6 +587,7 @@
         <button type="button" role="tab" id="tabAll" data-tab="all" aria-selected="false">すべて<small id="tabAllN"></small></button>
       </div>
       <p class="rep-hint" id="noteHint"></p>
+      <div class="era-pick" id="noteEraPick" hidden></div>
       <div id="noteSummary"></div>
       <div class="bar-box" id="noteWeak" hidden></div>
       <div class="note-actions">
@@ -1016,7 +1028,7 @@ function renderBars(items, box, who){
     `<p class="bar-msg">${who}は${tops.slice(0, 3).map(id => WEAK_NAME[id]).join('と')}${tops.length > 3 ? 'など' : ''}がよわい！</p>` +
     `<p class="bar-sub">時代ごとの、まちがえた回数（合計 ${total}回）</p><ul class="bars">` +
     show.map(id => { const c = cnt[id] || 0;
-      return `<li class="${c === max ? 'top' : ''}${c ? '' : ' zero'}" title="${esc(eraNames[id])}　${c}回"><span class="bn">${esc(barLabel(id))}</span>` +
+      return `<li data-era="${id}" class="${c === max ? 'top' : ''}${c ? '' : ' zero'}" title="${esc(eraNames[id])}　${c}回"><span class="bn">${esc(barLabel(id))}</span>` +
         `<span class="bt"><span class="bf" style="display:block;width:${c ? Math.max(2, c / max * 100) : 0}%"></span></span><span class="bv">${c}回</span></li>`; }).join('') +
     `</ul>`;
   box.hidden = false;
@@ -1027,7 +1039,7 @@ function todayItems(){
   loadHist().filter(r => r.date === today).forEach(r => (r.miss || []).forEach(x => { agg[x.k] = (agg[x.k] || 0) + (x.n || 1); }));
   return Object.entries(agg).filter(([k]) => BY_KEY[k]).map(([k, n]) => ({m: BY_KEY[k], n}));
 }
-let noteSort = 'miss', noteTab = null;
+let noteSort = 'miss', noteTab = null, noteEras = new Set(), noteCur = [];
 try{ noteSort = localStorage.getItem('rekishiKuranNoteSort') || 'miss'; }catch(e){}
 if(noteSort !== 'era') noteSort = 'miss';
 function openNote(keepScroll){
@@ -1042,9 +1054,30 @@ function openNote(keepScroll){
   $('noteHint').textContent = isToday
     ? '今日のテストで✓をつけた問題です。まちがえた回数の多い順にならびます。'
     : 'これまでに✓をつけた問題が、この端末に記録されています。まちがえた回数ランキング順にならびます。3回続けて正解したら「覚えた！」で消しましょう。';
-  $('noteTestBtn').textContent = isToday ? '本日のまちがいからテスト' : 'すべてのまちがいからテスト';
   $('noteClearBtn').parentNode.hidden = isToday;
-  const items = (isToday ? tItems : allItems);
+  const baseItems = (isToday ? tItems : allItems);
+  // 時代でしぼりこみ（えらんだ時代がリストから消えたら外す）
+  const eraCnt = {}, eraN = {};
+  baseItems.forEach(x => { eraCnt[x.m.era] = (eraCnt[x.m.era] || 0) + 1; eraN[x.m.era] = (eraN[x.m.era] || 0) + x.n; });
+  Array.from(noteEras).forEach(id => { if(!eraCnt[id]) noteEras.delete(id); });
+  const items = noteEras.size ? baseItems.filter(x => noteEras.has(x.m.era)) : baseItems.slice();
+  noteCur = items.map(x => x);
+  const pickNames = Array.from(noteEras).sort((a, b) => a - b).map(id => barLabel(id));
+  const pickTxt = pickNames.length > 2 ? pickNames.slice(0, 2).join('・') + `など${pickNames.length}時代` : pickNames.join('・');
+  const ep = $('noteEraPick');
+  if(baseItems.length){
+    const ids = Object.keys(eraCnt).map(Number).sort((a, b) => a - b);
+    const maxN = Math.max(...ids.map(id => eraN[id]));
+    ep.innerHTML = `<p class="era-pick-t">時代をえらぶ<small>（いくつでもえらべます）</small></p><div class="era-chips">` +
+      `<button type="button" class="all" data-era="all" aria-pressed="${!noteEras.size}">すべて<small>${baseItems.length}問</small></button>` +
+      ids.map(id => `<button type="button" data-era="${id}" aria-pressed="${noteEras.has(id)}" class="${eraN[id] === maxN ? 'weak' : ''}" title="${esc(eraNames[id])}">${esc(barLabel(id))}<small>${eraCnt[id]}問</small></button>`).join('') + `</div>`;
+    ep.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      const v = b.dataset.era;
+      if(v === 'all') noteEras.clear(); else { const id = +v; noteEras.has(id) ? noteEras.delete(id) : noteEras.add(id); }
+      openNote(true);
+    }));
+    ep.hidden = false;
+  } else { ep.hidden = true; ep.innerHTML = ''; }
   // ランキング（同じ回数は同じ順位）
   items.sort(byMiss);
   items.forEach((x, i) => { x.rank = i && items[i - 1].n === x.n ? items[i - 1].rank : i + 1; });
@@ -1062,6 +1095,7 @@ function openNote(keepScroll){
     return;
   }
   $('noteTestBtn').disabled = false;
+  $('noteTestBtn').textContent = noteEras.size ? `「${pickTxt}」からテスト（${items.length}問）` : (isToday ? '本日のまちがいからテスト' : 'すべてのまちがいからテスト');
   const totalN = items.reduce((s, x) => s + x.n, 0);
   sum.innerHTML = isToday
     ? `<div class="stat-grid">` +
@@ -1074,7 +1108,12 @@ function openNote(keepScroll){
       `<div class="stat"><b>${totalN}</b><span>まちがえた回数（合計）</span></div>` +
       `<div class="stat"><b>${items.filter(x => x.n >= 2).length}</b><span>2回以上まちがえた</span></div>` +
       `<div class="stat"><b>${items.filter(x => (x.ok || 0) >= 3).length}</b><span>3回連続正解（覚えた候補）</span></div></div>`;
-  renderBars(items, weak, isToday ? '今日のあなた' : 'あなた');
+  renderBars(baseItems, weak, isToday ? '今日のあなた' : 'あなた');
+  weak.querySelectorAll('.bars li').forEach(li => {
+    const id = +li.dataset.era; if(noteEras.has(id)) li.classList.add('pick-on');
+    li.querySelectorAll('span').forEach(sp => sp.addEventListener('click', () => { noteEras.clear(); noteEras.add(id); openNote(true); const e = $('noteEraPick'); if(e) e.scrollIntoView({block: 'nearest'}); }));
+  });
+  if(!weak.querySelector('.bar-tip')){ const tp = document.createElement('p'); tp.className = 'bar-sub bar-tip'; tp.style.margin = '6px 0 0'; tp.textContent = 'グラフの時代名をタップすると、その時代だけにしぼれます'; weak.appendChild(tp); }
   const w = document.createElement('div'); w.className = 'tbl-wrap';
   const t = document.createElement('table'); t.className = 'list';
   const cols = isToday ? 4 : 7;
@@ -1122,7 +1161,7 @@ function openNote(keepScroll){
   });
   t.appendChild(tb); w.appendChild(t);
   const head = document.createElement('div'); head.className = 'note-list-head';
-  head.innerHTML = `<p class="h3">${isToday ? '今日まちがえた問題' : 'これまでまちがえた問題'}</p><div class="sort-seg" role="group" aria-label="ならべかた">` +
+  head.innerHTML = `<p class="h3">${isToday ? '今日まちがえた問題' : 'これまでまちがえた問題'}${noteEras.size ? `（${esc(pickTxt)}）` : ''}</p><div class="sort-seg" role="group" aria-label="ならべかた">` +
     `<button type="button" data-sort="miss" aria-pressed="${noteSort === 'miss'}">回数ランキング順</button>` +
     `<button type="button" data-sort="era" aria-pressed="${noteSort === 'era'}">時代順</button></div>`;
   head.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
@@ -1132,26 +1171,26 @@ function openNote(keepScroll){
   lst.appendChild(head); lst.appendChild(w);
   if(!isToday){
     const all = document.createElement('div'); all.className = 'all-got';
-    all.innerHTML = `<button type="button" class="btn all-got-btn">🎉 すべて覚えた！（${items.length}問）</button>`;
-    all.querySelector('button').addEventListener('click', () => { lastCleared = loadNote(); saveNote({}); openNote(); });
+    all.innerHTML = `<button type="button" class="btn all-got-btn">🎉 ${noteEras.size ? 'ここに出ている問題を' : ''}すべて覚えた！（${items.length}問）</button>`;
+    all.querySelector('button').addEventListener('click', () => { lastCleared = loadNote(); const n = Object.assign({}, lastCleared); items.forEach(x => delete n[x.m.key]); saveNote(n); noteEras.clear(); openNote(); });
     lst.appendChild(all);
   }
   if(keepScroll){ const y = window.scrollY; show('note'); window.scrollTo(0, y); } else show('note');
 }
 ['tabToday', 'tabAll'].forEach(id => $(id).addEventListener('click', () => { noteTab = $(id).dataset.tab; openNote(true); }));
 let lastCleared = null;
-$('btnNote').addEventListener('click', () => { lastCleared = null; noteTab = 'today'; openNote(); });
-$('btnNoteAll').addEventListener('click', () => { lastCleared = null; noteTab = 'all'; openNote(); });
+$('btnNote').addEventListener('click', () => { lastCleared = null; noteTab = 'today'; noteEras.clear(); openNote(); });
+$('btnNoteAll').addEventListener('click', () => { lastCleared = null; noteTab = 'all'; noteEras.clear(); openNote(); });
 $('noteBackBtn').addEventListener('click', () => { show('setup'); updatePoolInfo(); });
 $('noteTestBtn').addEventListener('click', () => {
-  const items = noteTab === 'today' ? todayItems() : noteItems();
+  const items = noteCur.slice();
   if(!items.length) return;
   // ミスが多い問題・連続正解が少ない問題を優先
   items.sort((a, b) => (b.n - (b.ok || 0)) - (a.n - (a.ok || 0)) || Math.random() - .5);
   const count = +document.querySelector('input[name=qCount]:checked').value;
   const pick = shuffle(items.slice(0, count).map(x => x.m));
   const eras = Array.from(new Set(pick.map(m => m.era))).sort((a, b) => a - b);
-  startSheet({pool: pick, eras, range: noteTab === 'today' ? '今日のまちがいリスト' : 'これまでのまちがいリスト', count, limit: +document.querySelector('input[name=tLimit]:checked').value, fromNote: true}, pick);
+  startSheet({pool: pick, eras, range: (noteTab === 'today' ? '今日のまちがいリスト' : 'これまでのまちがいリスト') + (noteEras.size ? '（' + Array.from(noteEras).sort((a, b) => a - b).map(id => barLabel(id)).join('・') + '）' : ''), count, limit: +document.querySelector('input[name=tLimit]:checked').value, fromNote: true}, pick);
 });
 $('noteClearBtn').addEventListener('click', () => {
   const b = $('noteClearBtn');

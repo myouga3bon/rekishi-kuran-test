@@ -1276,5 +1276,156 @@ updatePoolInfo();
 </script>
 
 
+<script src="https://myouga3bon.github.io/inasato-log/inasato-log.js"></script>
+<script>
+/* ===== 稲里ログ：配布テスト（URLで範囲を指定）と記録 ===== */
+(function(){
+  const APP = document.title;            // 例：歴史マスプリテスト
+  const P = new URLSearchParams(location.search);
+  const DIST = P.get('u') ? {
+    title: (P.get('t') || '').slice(0, 60),
+    units: P.get('u').split(',').map(Number).filter(id => eraNames[id]),
+    lv: (P.get('lv') || '12').split('').map(Number).filter(x => x >= 1 && x <= 3),
+    n: Math.max(1, Math.min(100, +P.get('n') || 20)),
+    order: P.get('o') === 'seq' ? 'seq' : 'random',
+    limit: [0, 20, 30].includes(+P.get('tl')) ? +P.get('tl') : 0
+  } : null;
+  let log = null;
+  try{ if(window.InasatoLog) log = InasatoLog.init({ app: APP }); }catch(e){}
+
+  /* ---------- 配布テスト：範囲・問題数をセットして、上に「今日のテスト」を出す ---------- */
+  function applyDist(){
+    if(!DIST || !DIST.units.length) return;
+    setAll(false);
+    DIST.units.forEach(id => DIST.lv.forEach(lv => { const c = $('c'+id+'L'+lv); if(c) c.checked = true; }));
+    DIST.units.forEach(id => { const e = $('ec'+id); if(e) e.checked = true; });
+    let r = document.querySelector(`input[name=qCount][value="${DIST.n}"]`);
+    if(!r){
+      const seg = document.querySelector('input[name=qCount]').parentNode;
+      r = document.createElement('input'); r.type = 'radio'; r.name = 'qCount'; r.id = 'qcDist'; r.value = DIST.n;
+      const lb = document.createElement('label'); lb.htmlFor = 'qcDist'; lb.textContent = DIST.n;
+      seg.insertBefore(lb, seg.firstChild); seg.insertBefore(r, lb);
+      r.addEventListener('change', updatePoolInfo);
+    }
+    r.checked = true;
+    const o = document.querySelector(`input[name=qOrder][value="${DIST.order}"]`); if(o) o.checked = true;
+    const t = document.querySelector(`input[name=tLimit][value="${DIST.limit}"]`); if(t) t.checked = true;
+    updatePoolInfo();
+    const name = DIST.title || (DIST.units.map(id => eraNames[id]).join('・') + '　' + DIST.n + '問');
+    const box = document.createElement('div'); box.className = 'dist-box'; box.id = 'distBox';
+    box.innerHTML = '<div class="dist-lbl">📋 今日のテスト</div><div class="dist-ttl"></div>' +
+      '<button type="button" class="dist-go" id="distGo">はじめる</button>';
+    box.querySelector('.dist-ttl').textContent = name;
+    const sec = document.querySelector('#screen-setup .action-section');
+    sec.insertBefore(box, sec.firstChild);
+    $('distGo').addEventListener('click', () => goClick($('distGo')));
+  }
+  const css = document.createElement('style');
+  css.textContent =
+    '.dist-box{display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#fff8ec; border:2.5px solid #f9a63a; border-radius:14px; padding:10px 12px; margin:4px 0;}' +
+    '.dist-lbl{font-size:14px; font-weight:900; color:#b8590c; white-space:nowrap;}' +
+    '.dist-ttl{flex:1; min-width:140px; font-size:17px; font-weight:900; color:#231815;}' +
+    '#screen-setup .inalog-bd{position:static; display:flex; width:max-content; margin:0 0 6px auto; opacity:1;}' +
+    '.dist-go{height:46px; padding:0 22px; font-size:18px; font-weight:900; border:0; border-radius:12px; background:#f9a63a; color:#231815; cursor:pointer;}';
+  document.head.appendChild(css);
+
+  /* ---------- 記録：答えを見た時刻で区切り、結果画面を出るときに1回だけ送る ---------- */
+  let t0 = 0, pend = null;
+  function kindOf(){ return S.fromNote ? 'まちがいリスト' : (S.retry ? '間違い直し' : (S.dist ? '配布' : 'じぶんで')); }
+  function send(){
+    if(!pend || !S || S !== pend.S) { pend = null; return; }
+    const n = S.items.length, wrong = Array.from(S.wrong).sort((a, b) => a - b);
+    const detail = {
+      kind: kindOf(), title: S.dist || '', range: S.setup.range, timeUp: !!S.timeUp,
+      wrong: wrong.map(i => { const m = S.items[i]; return { no: i + 1, u: eraNames[m.era], q: m.q, a: m.a }; })
+    };
+    const unit = S.dist || S.setup.range;
+    try{ if(log){ const id = log.record({ unit: unit + (S.retry ? '（間違い直し）' : ''), score: n - wrong.length, total: n, seconds: pend.sec, detail }); markMerged([id]); } }catch(e){}
+    pend = null;
+  }
+  const _start = startSheet;
+  startSheet = function(setup, fixed){
+    send();
+    const prevDist = S && S.dist;
+    _start(setup, fixed);
+    S.dist = fixed ? (S.retry && prevDist ? prevDist : '')
+      : ((DIST && setup && !setup.fromNote && DIST.applied) ? (document.querySelector('#distBox .dist-ttl') || {}).textContent || '' : '');
+    if(DIST && DIST.applied && !fixed) DIST.applied = false;  // 配布として記録するのは最初の1回
+    t0 = Date.now();
+  };
+  const _goClick = goClick;
+  goClick = function(b){ if(DIST && b && b.id === 'distGo') DIST.applied = true; _goClick(b); };
+  const _reveal = reveal;
+  reveal = function(timeUp){
+    const was = S && S.shown;
+    _reveal(timeUp);
+    if(!was && S && S.shown){ pend = { S, sec: Math.round((Date.now() - t0) / 1000) }; arm(); }
+  };
+  const _show = show;
+  show = function(name){ if(name !== 'sheet') send(); _show(name); };
+  // ✓をつけ終わって置きっぱなしのときは、最後にさわってから3分で送る
+  let idle = null;
+  function arm(){ clearTimeout(idle); if(pend) idle = setTimeout(send, 3 * 60 * 1000); }
+  const _toggle = toggleWrong;
+  toggleWrong = function(i){ _toggle(i); arm(); };
+  window.addEventListener('pagehide', send);
+
+  // 稲里ログの表示（コード・変更／つぎの人）は、テスト中のボタンに重ならないようトップ画面の中に置く
+  function placeBadge(){
+    const bd = document.querySelector('.inalog-bd'), sec = document.querySelector('#screen-setup .action-section');
+    if(bd && sec && bd.parentNode !== sec) sec.insertBefore(bd, $('distBox') ? $('distBox').nextSibling : sec.firstChild);
+  }
+  new MutationObserver(placeBadge).observe(document.body, { childList: true });
+  placeBadge();
+
+  /* ---------- まちがいリストの復元：コードを入れると、稲里ログに残っている本人のまちがいを戻す ---------- */
+  const ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqGbdsnpylFWlNyRmJWyQJNJ9E4MdWPH3YGNmF8b0uajbtMzXJDzIHwVoRg1yrfc2L/exec';
+  const K_OWNER = NOTE_KEY + 'Owner', K_MERGED = NOTE_KEY + 'Merged';
+  function lget(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+  function lset(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+  function merged(){ try{ return new Set(JSON.parse(lget(K_MERGED) || '[]')); }catch(e){ return new Set(); } }
+  function markMerged(ids){ const m = merged(); ids.forEach(x => x && m.add(x)); lset(K_MERGED, JSON.stringify([...m].slice(-3000))); }
+  function toast(msg){
+    const t = document.createElement('div'); t.textContent = msg;
+    t.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2147483001;background:#fff8ec;border:2.5px solid #f9a63a;border-radius:14px;padding:10px 16px;font-weight:900;font-size:15px;color:#231815;box-shadow:0 6px 18px rgba(0,0,0,.18);max-width:90vw;text-align:center';
+    document.body.appendChild(t); setTimeout(() => t.remove(), 4000);
+  }
+  let restoring = null, lastCode = null;
+  async function restore(code){
+    if(!code || restoring === code) return;
+    restoring = code;
+    try{
+      const owner = lget(K_OWNER);
+      if(owner && owner !== code){ saveNote({}); lset(K_MERGED, '[]'); }   // 教室のタブレットで人が変わったら、その人のリストに入れかえる
+      lset(K_OWNER, code);
+      const j = await fetch(`${ENDPOINT}?action=mine&code=${encodeURIComponent(code)}&app=${encodeURIComponent(APP)}`).then(r => r.json());
+      if(!j || !j.ok) return;
+      const done = merged(), note = loadNote(), ids = [];
+      let added = 0;
+      j.rows.sort((a, b) => a.t - b.t).forEach(r => {
+        if(done.has(r.id)) return;
+        ids.push(r.id);
+        (r.wrong || []).forEach(w => {
+          const k = hashKey(w.u + '|' + w.q + '|' + w.a);
+          if(!BY_KEY[k]) return;
+          if(!note[k]) added++;
+          note[k] = { n: (note[k] ? note[k].n || 0 : 0) + 1, last: dateStr(new Date(r.t)), ok: 0 };
+        });
+      });
+      if(lget(K_OWNER) !== code) return;   // とちゅうで人が変わった
+      if(ids.length){ saveNote(note); markMerged(ids); }
+      if(added) toast(`${code} のまちがいリストを戻しました（${added}問）`);
+      if(!$('screen-note').hidden) openNote(true);
+    }catch(e){ /* つながらないときは、端末のリストのまま */ }
+    finally{ if(restoring === code) restoring = null; }
+  }
+  if(log){
+    setInterval(() => { const c = log.getCode(); if(c !== lastCode){ lastCode = c; if(c) restore(c); } }, 1500);
+    window.addEventListener('online', () => { const c = log.getCode(); if(c) restore(c); });
+  }
+
+  applyDist();
+})();
+</script>
 </body>
 </html>

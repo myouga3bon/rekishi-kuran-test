@@ -1390,13 +1390,31 @@ updatePoolInfo();
     t.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2147483001;background:#fff8ec;border:2.5px solid #f9a63a;border-radius:14px;padding:10px 16px;font-weight:900;font-size:15px;color:#231815;box-shadow:0 6px 18px rgba(0,0,0,.18);max-width:90vw;text-align:center';
     document.body.appendChild(t); setTimeout(() => t.remove(), 4000);
   }
-  let restoring = null, lastCode = null;
+  let restoring = null, lastCode = null, silent = false;
+  /* 「覚えた！」で消した問題・「取り消す」で戻した問題も稲里ログに送る（ほかの端末で戻したとき、消したものは出さない） */
+  let gotQ = [], undoQ = {}, gotT = null;
+  const _saveNote = saveNote;
+  saveNote = function(n){
+    const before = silent ? null : loadNote();
+    _saveNote(n);
+    if(!before || $('screen-note').hidden || !log || !log.getCode()) return;
+    Object.keys(before).forEach(k => { if(!n[k] && BY_KEY[k]){ gotQ.push(k); delete undoQ[k]; } });
+    Object.keys(n).forEach(k => { if(!before[k] && BY_KEY[k]){ undoQ[k] = Object.assign({ k }, n[k]); gotQ = gotQ.filter(x => x !== k); } });
+    clearTimeout(gotT); gotT = setTimeout(sendGot, 2500);
+  };
+  function sendGot(){
+    const got = gotQ.slice(), undo = Object.values(undoQ);
+    gotQ = []; undoQ = {};
+    if(!got.length && !undo.length) return;
+    try{ const id = log.record({ unit: '覚えた！', score: got.length, total: got.length, seconds: 0, detail: { kind: '覚えた', got, undo } }); markMerged([id]); }catch(e){}
+  }
+  window.addEventListener('pagehide', sendGot);
   async function restore(code){
     if(!code || restoring === code) return;
     restoring = code;
     try{
       const owner = lget(K_OWNER);
-      if(owner && owner !== code){ saveNote({}); lset(K_MERGED, '[]'); }   // 教室のタブレットで人が変わったら、その人のリストに入れかえる
+      if(owner && owner !== code){ silent = true; saveNote({}); silent = false; lset(K_MERGED, '[]'); }   // 教室のタブレットで人が変わったら、その人のリストに入れかえる
       lset(K_OWNER, code);
       const j = await fetch(`${ENDPOINT}?action=mine&code=${encodeURIComponent(code)}&app=${encodeURIComponent(APP)}`).then(r => r.json());
       if(!j || !j.ok) return;
@@ -1411,10 +1429,12 @@ updatePoolInfo();
           if(!note[k]) added++;
           note[k] = { n: (note[k] ? note[k].n || 0 : 0) + 1, last: dateStr(new Date(r.t)), ok: 0 };
         });
+        (r.got || []).forEach(k => { if(note[k]){ delete note[k]; added--; } });          // 「覚えた！」で消した問題
+        (r.undo || []).forEach(x => { if(x && x.k && BY_KEY[x.k] && !note[x.k]){ note[x.k] = { n: x.n || 1, last: x.last || dateStr(new Date(r.t)), ok: x.ok || 0 }; added++; } });
       });
       if(lget(K_OWNER) !== code) return;   // とちゅうで人が変わった
-      if(ids.length){ saveNote(note); markMerged(ids); }
-      if(added) toast(`${code} のまちがいリストを戻しました（${added}問）`);
+      if(ids.length){ silent = true; saveNote(note); silent = false; markMerged(ids); }
+      if(added > 0) toast(`${code} のまちがいリストを戻しました（${added}問）`);
       if(!$('screen-note').hidden) openNote(true);
     }catch(e){ /* つながらないときは、端末のリストのまま */ }
     finally{ if(restoring === code) restoring = null; }
